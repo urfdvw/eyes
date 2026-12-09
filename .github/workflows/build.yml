@@ -40,3 +40,34 @@ jobs:
         with:
           name: eyes-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Install Pebble SDK
+        run: |
+          uv tool install pebble-tool --python 3.13
+          pebble sdk install latest
+
+      - name: Build watchapp
+        working-directory: watch
+        run: pebble build 2>&1 | tee ../watch.log; exit ${PIPESTATUS[0]}
+
+      - name: Report build errors
+        if: failure()
+        run: |
+          grep -E 'error|Error|failed' watch.log | head -60 > errors.txt || true
+          msg=$(sed -e 's/%/%25/g' errors.txt | sed -e ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Watch build errors::${msg}"
+
+      - name: Name the watchapp
+        run: cp watch/build/watch.pbw eyes.pbw
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eyes-watch-pbw
+          path: eyes.pbw

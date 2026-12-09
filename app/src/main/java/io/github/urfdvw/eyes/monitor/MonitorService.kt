@@ -21,6 +21,8 @@ import androidx.lifecycle.lifecycleScope
 import io.github.urfdvw.eyes.alert.AlarmPlayer
 import io.github.urfdvw.eyes.alert.Notifier
 import io.github.urfdvw.eyes.core.AlertLevel
+import io.github.urfdvw.eyes.pebble.PebbleBridge
+import io.github.urfdvw.eyes.pebble.PebbleProtocol
 import io.github.urfdvw.eyes.settings.AppSettings
 import io.github.urfdvw.eyes.settings.SettingsRepository
 import kotlinx.coroutines.Job
@@ -52,6 +54,7 @@ class MonitorService : LifecycleService() {
     private var boundFront: Boolean? = null
     private var orientationListener: OrientationEventListener? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var pebble: PebbleBridge? = null
     private val jobs = mutableListOf<Job>()
 
     @Volatile
@@ -124,6 +127,7 @@ class MonitorService : LifecycleService() {
                 .collect { onLevelChanged(it) }
         }
         jobs += lifecycleScope.launch { watchForStalledCamera() }
+        pebble = PebbleBridge(this).also { jobs += it.start(lifecycleScope) }
         startOrientationListener()
     }
 
@@ -181,10 +185,12 @@ class MonitorService : LifecycleService() {
                 notifier.cancelWarning()
                 notifier.showAlarm()
                 alarm.start()
+                pebble?.sendNow()
             }
             AlertLevel.WARNING -> {
                 if (previous == AlertLevel.ALARM) stopAlarm()
                 notifier.showWarning(warnSeconds)
+                if (previous == AlertLevel.NORMAL) pebble?.sendEvent(lifecycleScope, PebbleProtocol.EVENT_WARNING)
             }
             AlertLevel.NORMAL -> {
                 if (previous == AlertLevel.ALARM) stopAlarm()
@@ -201,6 +207,7 @@ class MonitorService : LifecycleService() {
             MonitorBus.update { state ->
                 state.copy(snapshot = state.snapshot?.copy(level = AlertLevel.NORMAL, eyesClosedMs = 0, drowsyMs = 0))
             }
+            pebble?.sendNow()
         }
     }
 
@@ -219,10 +226,11 @@ class MonitorService : LifecycleService() {
             stalled = nowStalled
             if (stalled) {
                 notifier.showStalled()
-                MonitorBus.update { it.copy(problem = "超过 5 秒没有收到画面，现在不会报警") }
+                MonitorBus.update { it.copy(problem = "超过 5 秒没有收到画面，现在不会报警", stalled = true) }
+                pebble?.sendEvent(lifecycleScope, PebbleProtocol.EVENT_STALLED)
             } else {
                 notifier.cancelStalled()
-                MonitorBus.update { it.copy(problem = null) }
+                MonitorBus.update { it.copy(problem = null, stalled = false) }
             }
         }
     }
@@ -268,6 +276,8 @@ class MonitorService : LifecycleService() {
         wakeLock = null
         lastLevel = AlertLevel.NORMAL
         MonitorBus.reset()
+        pebble?.sendStopped()
+        pebble = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

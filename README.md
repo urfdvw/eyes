@@ -31,9 +31,44 @@
 
 检测在前台服务里运行，切到别的应用或锁屏后仍在检测。摄像头超过 5 秒没有画面时会发“检测中断”通知。
 
+## Pebble 手表
+
+`watch/` 里是配套的 Pebble 手表应用，和手机应用通过 [PebbleKit Android 2](https://github.com/pebble-dev/PebbleKitAndroid2) 通信。手机上需要 Core Devices 的 Pebble 应用（1.0.7.7 起）或 microPebble（1.0.0-alpha35 起）。
+
+安装：在 Pebble 手机应用里打开 `eyes.pbw` 装到手表上，再在 Eyes 里点“在手表上打开”。开始监测时也会自动在手表上打开它。
+
+手表上显示：
+
+- 当前状态（校准中、清醒、闭眼、低头、无法判断、未检测到人、检测中断）和闭眼、合计计时，每秒更新。
+- 手机没在监测时显示“未在监测”；超过 5 秒收不到手机消息显示“等待手机”；蓝牙断开显示“手机断开”。
+
+振动：
+
+- 5 秒提醒：短振三下。
+- 20 秒报警：持续强振并点亮背光，直到确认。按手表中键等于“我醒了”，手机上的报警也会一起关掉。
+- 检测中断：一次长振。
+- 监测中蓝牙断开：一次长振。
+
+只有在前台的手表应用能收到消息。报警时如果手表上开着别的应用，会尝试把 Eyes 切到前台。手机通知照常发出，Pebble 手机应用如果也转发 Eyes 的通知，手表会多振一次，可以在 Pebble 手机应用里把 Eyes 的通知关掉。
+
+手表上的中文用的是文泉驿微米黑（Apache-2.0）的子集，只包含界面用到的字。改了 `main.c` 里的中文后要重新生成：
+
+```
+cd watch
+uvx --from fonttools python tools/make_font.py /usr/share/fonts/truetype/wqy/wqy-microhei.ttc
+```
+
 ## 构建
 
-推送到 GitHub 后，Actions 会编译 debug APK，在该次运行的 Artifacts 里下载 `eyes-debug-apk`。
+推送到 GitHub 后，Actions 会编译 debug APK 和手表应用，在该次运行的 Artifacts 里下载 `eyes-debug-apk` 和 `eyes-watch-pbw`。
+
+手表应用需要 Pebble SDK：
+
+```
+uv tool install pebble-tool --python 3.13
+pebble sdk install latest
+cd watch && pebble build
+```
 
 本地构建需要 Android SDK：
 

@@ -17,6 +17,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalView
@@ -25,11 +27,21 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.urfdvw.eyes.monitor.MonitorBus
 import io.github.urfdvw.eyes.monitor.MonitorService
+import io.github.urfdvw.eyes.pebble.PebbleLink
+import io.github.urfdvw.eyes.pebble.PebbleProtocol
 import io.github.urfdvw.eyes.settings.AppSettings
 import io.github.urfdvw.eyes.settings.SettingsRepository
 import io.github.urfdvw.eyes.ui.MainActions
 import io.github.urfdvw.eyes.ui.MainScreen
+import io.github.urfdvw.eyes.ui.PebbleUiState
 import io.github.urfdvw.eyes.ui.PermissionState
+import io.rebble.pebblekit2.client.DefaultPebbleAndroidAppPicker
+import io.rebble.pebblekit2.client.DefaultPebbleInfoRetriever
+import io.rebble.pebblekit2.model.ConnectedWatch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -51,6 +63,12 @@ class MainActivity : ComponentActivity() {
                 val tick by permissionTick
                 val permissions = remember(tick) { readPermissions() }
                 val scope = rememberCoroutineScope()
+                val pebbleInstalled = remember(tick) {
+                    DefaultPebbleAndroidAppPicker.getInstance(this).getAllEligibleApps().isNotEmpty()
+                }
+                val watchesFlow = remember(pebbleInstalled) { connectedWatches() }
+                val watches by watchesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+                var pebbleMessage by remember { mutableStateOf<String?>(null) }
 
                 val startLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
@@ -72,6 +90,11 @@ class MainActivity : ComponentActivity() {
                     preview = preview,
                     settings = settings,
                     permissions = permissions,
+                    pebble = PebbleUiState(
+                        phoneAppInstalled = pebbleInstalled,
+                        watches = watches.map { it.name },
+                        message = pebbleMessage,
+                    ),
                     actions = MainActions(
                         start = {
                             if (permissions.camera) {
@@ -93,6 +116,22 @@ class MainActivity : ComponentActivity() {
                         },
                         openDoNotDisturbAccess = {
                             startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                        },
+                        openOnWatch = {
+                            scope.launch {
+                                val opened = PebbleLink.get(this@MainActivity).openApp()
+                                pebbleMessage = if (opened) "已在手表上打开" else "打开失败：手表未连接或未安装手表应用"
+                            }
+                        },
+                        testWatch = {
+                            scope.launch {
+                                pebbleMessage = "发送中…"
+                                val sent = PebbleLink.get(this@MainActivity).send(
+                                    PebbleProtocol.status(MonitorBus.state.value, PebbleProtocol.EVENT_TEST),
+                                    openIfClosed = true,
+                                )
+                                pebbleMessage = if (sent) "手表应已振动" else "发送失败：手表未连接或未安装手表应用"
+                            }
                         },
                         openFullScreenIntentAccess = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -149,6 +188,11 @@ class MainActivity : ComponentActivity() {
             },
         )
     }
+
+    private fun connectedWatches(): Flow<List<ConnectedWatch>> =
+        DefaultPebbleInfoRetriever(applicationContext).getConnectedWatches()
+            .flowOn(Dispatchers.IO)
+            .catch { emit(emptyList()) }
 
     private fun granted(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED

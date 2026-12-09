@@ -1,0 +1,67 @@
+{
+  "name": "eyes-watch",
+  "author": "urfdvw",
+  "version": "1.0.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Eyes",
+    "uuid": "af46ace4-f0c5-4001-a1b3-6975ec601d6c",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "aplite",
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": {
+      "RUNNING": 1,
+      "STATE": 2,
+      "LEVEL": 3,
+      "CLOSED_DS": 4,
+      "DROWSY_DS": 5,
+      "STALLED": 6,
+      "EVENT": 7,
+      "ACK": 8,
+      "HELLO": 9
+    },
+    "companionApp": {
+      "android": {
+        "url": "https://github.com/urfdvw/eyes",
+        "apps": [
+          { "package": "io.github.urfdvw.eyes" }
+        ]
+      }
+    },
+    "resources": {
+      "media": [
+        {
+          "type": "font",
+          "name": "FONT_CJK_36",
+          "file": "fonts/eyes-cjk.ttf",
+          "characterRegex": "[醒！]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_CJK_24",
+          "file": "fonts/eyes-cjk.ttf",
+          "characterRegex": "[校准中清醒闭眼低头无法判断未检测到人在监等待手机断开]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_CJK_18",
+          "file": "fonts/eyes-cjk.ttf",
+          "characterRegex": "[0-9. ：闭眼合计秒已提醒确认按中键我了]"
+        }
+      ]
+    }
+  }
+}

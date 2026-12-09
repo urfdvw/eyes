@@ -65,6 +65,13 @@ data class PermissionState(
     val fullScreenIntent: Boolean = false,
 )
 
+data class PebbleUiState(
+    val phoneAppInstalled: Boolean = false,
+    val watches: List<String> = emptyList(),
+    /** Result of the last test, shown under the buttons. */
+    val message: String? = null,
+)
+
 class MainActions(
     val start: () -> Unit,
     val stop: () -> Unit,
@@ -74,6 +81,8 @@ class MainActions(
     val requestNotifications: () -> Unit,
     val openDoNotDisturbAccess: () -> Unit,
     val openFullScreenIntentAccess: () -> Unit,
+    val openOnWatch: () -> Unit,
+    val testWatch: () -> Unit,
 )
 
 @Composable
@@ -82,6 +91,7 @@ fun MainScreen(
     preview: PreviewFrame?,
     settings: AppSettings,
     permissions: PermissionState,
+    pebble: PebbleUiState,
     actions: MainActions,
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -138,6 +148,9 @@ fun MainScreen(
                     onCheckedChange = { on -> actions.changeSettings { it.copy(keepScreenOn = on) } },
                 )
             }
+
+            HorizontalDivider()
+            PebbleSection(pebble, actions)
 
             HorizontalDivider()
             PermissionSection(permissions, actions)
@@ -271,6 +284,29 @@ private fun SettingSlider(label: String, unit: String, value: Int, range: IntRan
             steps = range.last - range.first - 1,
             onValueChangeFinished = { onChange(current.roundToInt()) },
         )
+    }
+}
+
+@Composable
+private fun PebbleSection(pebble: PebbleUiState, actions: MainActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Pebble 手表", style = MaterialTheme.typography.titleMedium)
+        val status = when {
+            !pebble.phoneAppInstalled -> "没有找到 Pebble 手机应用"
+            pebble.watches.isEmpty() -> "手表未连接"
+            else -> "已连接：" + pebble.watches.joinToString("、")
+        }
+        Text(status)
+        Text(
+            "监测时手表显示状态；提醒、报警和检测中断时手表振动，报警时按中键即为“我醒了”。" +
+                "手表应用 eyes.pbw 需要先在 Pebble 手机应用里安装。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = actions.openOnWatch, enabled = pebble.phoneAppInstalled) { Text("在手表上打开") }
+            OutlinedButton(onClick = actions.testWatch, enabled = pebble.phoneAppInstalled) { Text("测试振动") }
+        }
+        pebble.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

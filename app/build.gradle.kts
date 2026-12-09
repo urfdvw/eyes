@@ -8,7 +8,7 @@ plugins {
 
 android {
     namespace = "io.github.urfdvw.eyes"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "io.github.urfdvw.eyes"
@@ -61,6 +61,10 @@ dependencies {
 
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
+
+    // Talks to the Pebble watchapp through the Pebble phone app (Core Devices app or microPebble).
+    // 1.3.x requires compileSdk 37, which this Android Gradle Plugin does not support yet.
+    implementation("io.rebble.pebblekit2:client:1.2.0")
 
     // Bundled models: they work without downloading anything through Google Play services.
     implementation("com.google.mlkit:face-detection:16.1.7")

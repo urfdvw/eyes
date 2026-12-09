@@ -13,6 +13,8 @@ data class MonitorUiState(
     val snapshot: MonitorSnapshot? = null,
     /** A problem the user should see, such as a missing camera or frames that stopped coming. */
     val problem: String? = null,
+    /** No camera frames for a while: nothing can raise an alarm. */
+    val stalled: Boolean = false,
 )
 
 /** Debug frame: the upright camera image the snapshot was computed on. */
