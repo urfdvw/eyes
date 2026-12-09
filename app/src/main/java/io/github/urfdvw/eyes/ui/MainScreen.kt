@@ -110,6 +110,13 @@ fun MainScreen(
             state.problem?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
             }
+            if (state.cameraInUse) {
+                Text(
+                    "摄像头正被其他应用使用，对方用完后会自动重新打开",
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
 
             StatusCard(state, snapshot, permissions.camera)
 
@@ -119,7 +126,7 @@ fun MainScreen(
                 OutlinedButton(onClick = actions.exit) { Text("退出待命") }
             }
 
-            if (state.running && preview != null) {
+            if (state.ready && preview != null) {
                 DebugPreview(preview, snapshot)
             }
 
@@ -178,7 +185,7 @@ private fun StatusCard(state: MonitorUiState, snapshot: MonitorSnapshot?, camera
             if (!state.running) {
                 if (state.ready) {
                     Text("待命中", style = MaterialTheme.typography.titleLarge)
-                    Text("在 Pebble 手表上按中键开始监测，长按中键停止。")
+                    Text("摄像头已打开。在 Pebble 手表上按中键开始监测，长按中键停止。")
                 } else {
                     Text("未就绪", style = MaterialTheme.typography.titleLarge)
                     if (!cameraAllowed) Text("需要摄像头权限，见下方“权限”。")
@@ -302,7 +309,7 @@ private fun PebbleSection(pebble: PebbleUiState, actions: MainActions) {
         Text(status)
         Text(
             "在手表上按中键开始监测，长按中键停止。手表显示状态；提醒、报警和检测中断时手表振动，" +
-                "报警时按中键即为“我醒了”。手机需要处于待命：打开过本应用、常驻通知还在即可。" +
+                "报警时按中键即为“我醒了”。手机需要处于待命：打开过本应用、“待命中”通知还在即可。" +
                 "手表应用 eyes.pbw 需要先在 Pebble 手机应用里安装。",
             style = MaterialTheme.typography.bodySmall,
         )

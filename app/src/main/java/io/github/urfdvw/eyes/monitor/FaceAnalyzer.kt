@@ -26,17 +26,22 @@ import io.github.urfdvw.eyes.core.ShoulderSample
 import kotlin.math.abs
 
 /**
- * Runs ML Kit on each camera frame and feeds the results to [DrowsinessMonitor].
+ * Receives every camera frame while the camera is open. Between [startDetection] and
+ * [stopDetection] it runs ML Kit on each frame and feeds the results to [DrowsinessMonitor];
+ * otherwise frames only feed the preview.
  *
- * Every call, including [acknowledgeAlarm], [recalibrate] and [config] changes, must happen on
- * the single analysis thread; the service posts them there.
+ * Every call, including [startDetection], [acknowledgeAlarm], [recalibrate] and config changes,
+ * must happen on the single analysis thread; the service posts them there.
  */
 class FaceAnalyzer(
-    config: DetectionConfig,
+    private var config: DetectionConfig,
+    /** Called for every frame, detecting or not, so stalled cameras can be noticed. */
+    private val onFrame: () -> Unit,
     private val onSnapshot: (MonitorSnapshot) -> Unit,
 ) : ImageAnalysis.Analyzer {
 
-    private val monitor = DrowsinessMonitor(config)
+    /** Null while detection is paused. Each start begins with a fresh calibration. */
+    private var monitor: DrowsinessMonitor? = null
 
     @Volatile
     var frontCamera: Boolean = true
@@ -61,35 +66,32 @@ class FaceAnalyzer(
     private var frameCount = 0L
 
     fun setConfig(config: DetectionConfig) {
-        monitor.config = config
+        this.config = config
+        monitor?.config = config
     }
 
-    fun acknowledgeAlarm() = monitor.acknowledgeAlarm()
+    fun startDetection() {
+        monitor = DrowsinessMonitor(config)
+    }
 
-    fun recalibrate() = monitor.recalibrate()
+    fun stopDetection() {
+        monitor = null
+    }
 
-    @OptIn(ExperimentalGetImage::class)
+    fun acknowledgeAlarm() {
+        monitor?.acknowledgeAlarm()
+    }
+
+    fun recalibrate() {
+        monitor?.recalibrate()
+    }
+
     override fun analyze(imageProxy: ImageProxy) {
         try {
-            val mediaImage = imageProxy.image ?: return
+            onFrame()
             val rotation = imageProxy.imageInfo.rotationDegrees
-            val input = InputImage.fromMediaImage(mediaImage, rotation)
-            // ML Kit reports coordinates in the upright image.
-            val width: Float
-            val height: Float
-            if (rotation % 180 == 0) {
-                width = imageProxy.width.toFloat()
-                height = imageProxy.height.toFloat()
-            } else {
-                width = imageProxy.height.toFloat()
-                height = imageProxy.width.toFloat()
-            }
-
-            val faces = Tasks.await(faceDetector.process(input)).map { it.toSample(width, height) }
-            val snapshot = monitor.update(SystemClock.elapsedRealtime(), faces) {
-                Tasks.await(poseDetector.process(input)).toShoulders(width, height)
-            }
-            onSnapshot(snapshot)
+            val current = monitor
+            if (current != null) detect(current, imageProxy, rotation)
 
             frameCount++
             if (MonitorBus.previewEnabled && frameCount % 2 == 0L) {
@@ -102,6 +104,28 @@ class FaceAnalyzer(
         } finally {
             imageProxy.close()
         }
+    }
+
+    @OptIn(ExperimentalGetImage::class)
+    private fun detect(monitor: DrowsinessMonitor, imageProxy: ImageProxy, rotation: Int) {
+        val mediaImage = imageProxy.image ?: return
+        val input = InputImage.fromMediaImage(mediaImage, rotation)
+        // ML Kit reports coordinates in the upright image.
+        val width: Float
+        val height: Float
+        if (rotation % 180 == 0) {
+            width = imageProxy.width.toFloat()
+            height = imageProxy.height.toFloat()
+        } else {
+            width = imageProxy.height.toFloat()
+            height = imageProxy.width.toFloat()
+        }
+
+        val faces = Tasks.await(faceDetector.process(input)).map { it.toSample(width, height) }
+        val snapshot = monitor.update(SystemClock.elapsedRealtime(), faces) {
+            Tasks.await(poseDetector.process(input)).toShoulders(width, height)
+        }
+        onSnapshot(snapshot)
     }
 
     fun close() {

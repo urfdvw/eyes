@@ -49,7 +49,7 @@ class Notifier(private val context: Context) {
                 .build()
         } else {
             builder
-                .setContentTitle("待命中")
+                .setContentTitle("待命中，摄像头已打开")
                 .setContentText("在 Pebble 手表上按中键开始监测")
                 .addAction(0, "退出", serviceAction(MonitorService.ACTION_EXIT, REQUEST_EXIT))
                 .build()

@@ -11,8 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 data class MonitorUiState(
-    /** The service is in the foreground (standby or monitoring), so the watch can start and stop it. */
+    /** The service is in the foreground with the camera open, so the watch can start and stop detection. */
     val ready: Boolean = false,
+    /** Detection is on. */
     val running: Boolean = false,
     val frontCamera: Boolean = true,
     val snapshot: MonitorSnapshot? = null,
@@ -20,6 +21,8 @@ data class MonitorUiState(
     val problem: String? = null,
     /** No camera frames for a while: nothing can raise an alarm. */
     val stalled: Boolean = false,
+    /** Another app took the camera; it is reopened when that app lets go. */
+    val cameraInUse: Boolean = false,
 )
 
 /** Requests from the watch, handled by the running service. */
@@ -44,9 +47,8 @@ object MonitorBus {
     val commands: SharedFlow<MonitorCommand> = _commands.asSharedFlow()
 
     /**
-     * Passes [command] to the service without starting it: Android lets a background app open
-     * the camera only from a foreground service that was started while the app was visible.
-     * Returns false when no such service is running.
+     * Passes [command] to the running service. Returns false when there is none: the camera
+     * can only be opened while the app is visible, so the watch cannot start one.
      */
     fun command(command: MonitorCommand): Boolean =
         _state.value.ready && _commands.tryEmit(command)
