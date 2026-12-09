@@ -13,8 +13,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Keeps the watchapp up to date while monitoring runs: status about once a second, and at once
- * when something happens. Alerts open the watchapp if another app is showing on the watch.
+ * Keeps the watchapp up to date while the service is in the foreground: about once a second
+ * while monitoring, only on changes in standby, and at once when something happens. Alerts open
+ * the watchapp if another app is showing on the watch.
  */
 class PebbleBridge(context: Context) {
 
@@ -22,11 +23,14 @@ class PebbleBridge(context: Context) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     fun start(scope: CoroutineScope): Job = scope.launch {
-        link.openApp()
         while (isActive) {
             val state = MonitorBus.state.value
             link.send(PebbleProtocol.status(state), openIfClosed = isAlerting(state))
-            withTimeoutOrNull(STATUS_INTERVAL_MS) { wake.receive() }
+            if (MonitorBus.state.value.running) {
+                withTimeoutOrNull(STATUS_INTERVAL_MS) { wake.receive() }
+            } else {
+                wake.receive()
+            }
         }
     }
 
@@ -42,7 +46,7 @@ class PebbleBridge(context: Context) {
         }
     }
 
-    /** Tells the watch that monitoring stopped. Runs outside the service, which is ending. */
+    /** Tells the watch that the service is gone. Runs outside the service, which is ending. */
     fun sendStopped() {
         stoppedScope.launch { link.send(PebbleProtocol.status(MonitorUiState())) }
     }

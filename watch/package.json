@@ -1,8 +1,10 @@
 {
   "name": "eyes-watch",
   "author": "urfdvw",
-  "version": "1.0.0",
-  "keywords": ["pebble-app"],
+  "version": "1.1.0",
+  "keywords": [
+    "pebble-app"
+  ],
   "private": true,
   "dependencies": {},
   "pebble": {
@@ -31,13 +33,18 @@
       "STALLED": 6,
       "EVENT": 7,
       "ACK": 8,
-      "HELLO": 9
+      "HELLO": 9,
+      "READY": 10,
+      "START": 11,
+      "STOP": 12
     },
     "companionApp": {
       "android": {
         "url": "https://github.com/urfdvw/eyes",
         "apps": [
-          { "package": "io.github.urfdvw.eyes" }
+          {
+            "package": "io.github.urfdvw.eyes"
+          }
         ]
       }
     },
@@ -53,13 +60,13 @@
           "type": "font",
           "name": "FONT_CJK_24",
           "file": "fonts/eyes-cjk.ttf",
-          "characterRegex": "[校准中清醒闭眼低头无法判断未检测到人在监等待手机断开]"
+          "characterRegex": "[上中了人低停准判到合命在头始就已开待我手打按提断无未机校检止正法测清点的眼睡瞌知确秒等绪计认请通醒键长闭防！：]"
         },
         {
           "type": "font",
           "name": "FONT_CJK_18",
           "file": "fonts/eyes-cjk.ttf",
-          "characterRegex": "[0-9. ：闭眼合计秒已提醒确认按中键我了]"
+          "characterRegex": "[0-9. 上中了人低停准判到合命在头始就已开待我手打按提断无未机校检止正法测清点的眼睡瞌知确秒等绪计认请通醒键长闭防！：]"
         }
       ]
     }

@@ -19,8 +19,8 @@ class Notifier(private val context: Context) {
     fun createChannels() {
         manager.createNotificationChannels(
             listOf(
-                NotificationChannel(CHANNEL_MONITOR, "监测中", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "监测运行时常驻的通知"
+                NotificationChannel(CHANNEL_MONITOR, "待命和监测", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "待命和监测时常驻的通知"
                 },
                 NotificationChannel(CHANNEL_WARNING, "闭眼提醒", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "闭眼达到设定秒数时提醒"
@@ -36,15 +36,52 @@ class Notifier(private val context: Context) {
         )
     }
 
-    fun monitoringNotification(): Notification =
-        NotificationCompat.Builder(context, CHANNEL_MONITOR)
+    fun serviceNotification(monitoring: Boolean): Notification {
+        val builder = NotificationCompat.Builder(context, CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_stat_eye)
-            .setContentTitle("正在监测")
-            .setContentText("闭眼或低头过久会提醒并报警")
             .setOngoing(true)
             .setContentIntent(openApp())
-            .addAction(0, "停止", serviceAction(MonitorService.ACTION_STOP, REQUEST_STOP))
+        return if (monitoring) {
+            builder
+                .setContentTitle("正在监测")
+                .setContentText("闭眼或低头过久会提醒并报警")
+                .addAction(0, "停止", serviceAction(MonitorService.ACTION_STOP, REQUEST_STOP))
+                .build()
+        } else {
+            builder
+                .setContentTitle("待命中")
+                .setContentText("在 Pebble 手表上按中键开始监测")
+                .addAction(0, "退出", serviceAction(MonitorService.ACTION_EXIT, REQUEST_EXIT))
+                .build()
+        }
+    }
+
+    fun updateServiceNotification(monitoring: Boolean) {
+        manager.notify(ID_MONITOR, serviceNotification(monitoring))
+    }
+
+    /** The watch asked to start while the app was not in standby; a tap on the phone is needed. */
+    fun showStartRequest() {
+        val start = PendingIntent.getActivity(
+            context,
+            REQUEST_START,
+            Intent(context, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_START_MONITORING)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_WARNING)
+            .setSmallIcon(R.drawable.ic_stat_eye)
+            .setContentTitle("手表请求开始监测")
+            .setContentText("点按开始")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(start)
+            .setAutoCancel(true)
             .build()
+        manager.notify(ID_START_REQUEST, notification)
+    }
+
+    fun cancelStartRequest() = manager.cancel(ID_START_REQUEST)
 
     fun showWarning(closedSeconds: Int) {
         val notification = NotificationCompat.Builder(context, CHANNEL_WARNING)
@@ -123,6 +160,7 @@ class Notifier(private val context: Context) {
         const val ID_WARNING = 2
         const val ID_ALARM = 3
         const val ID_STALLED = 4
+        const val ID_START_REQUEST = 5
 
         private const val CHANNEL_MONITOR = "monitor"
         private const val CHANNEL_WARNING = "warning"
@@ -132,5 +170,7 @@ class Notifier(private val context: Context) {
         private const val REQUEST_STOP = 11
         private const val REQUEST_ACK = 12
         private const val REQUEST_ALARM_SCREEN = 13
+        private const val REQUEST_EXIT = 14
+        private const val REQUEST_START = 15
     }
 }

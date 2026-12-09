@@ -1,6 +1,8 @@
-// Eyes watchapp: shows the phone's drowsiness status and vibrates for its alerts.
+// Eyes watchapp: starts and stops monitoring on the phone, shows its drowsiness status and
+// vibrates for its alerts.
 //
-// The phone sends status about once a second while this app is open, and opens the app
+// SELECT starts monitoring, a long SELECT stops it, and during an alarm SELECT means "I'm
+// awake". While monitoring the phone sends status about once a second, and opens this app
 // itself when it needs to alert. Keys and values must match PebbleProtocol.kt on the phone.
 
 #include <pebble.h>
@@ -26,12 +28,23 @@ enum {
   EVENT_TEST = 4,
 };
 
+enum {
+  PENDING_NONE = 0,
+  PENDING_START,
+  PENDING_STOP,
+};
+
 // Without a status message for this long, the phone is considered gone.
 #define STALE_AFTER_MS 5000
 // Acknowledgement is sent again while the phone still reports the alarm.
 #define ACK_RETRY_MS 3000
 #define TICK_MS 1000
 #define ALARM_REPEAT_MS 2400
+#define LONG_PRESS_MS 800
+// "Starting" or "stopping" is shown until the phone confirms, or for at most this long.
+#define PENDING_TIMEOUT_MS 5000
+// After a start request the phone could not serve, it shows a notification for a while.
+#define START_REQUEST_HINT_MS 60000
 
 static Window *s_window;
 static TextLayer *s_title_layer;
@@ -44,6 +57,7 @@ static AppTimer *s_alarm_timer;
 static AppTimer *s_tick_timer;
 
 static bool s_have_data;
+static bool s_ready;
 static bool s_running;
 static bool s_stalled;
 static bool s_connected = true;
@@ -54,6 +68,9 @@ static int s_closed_ds;
 static int s_drowsy_ds;
 static int64_t s_last_message_ms;
 static int64_t s_ack_sent_ms;
+static int s_pending;
+static int64_t s_pending_ms;
+static int64_t s_start_request_ms;
 static char s_detail_text[64];
 
 static const uint32_t ALARM_PATTERN[] = {900, 300, 900, 300};
@@ -195,14 +212,25 @@ static void update_ui(void) {
     title = "手机断开";
   } else if (!s_have_data) {
     title = "等待手机";
-  } else if (!s_running) {
-    title = "未在监测";
   } else if (alarm_active()) {
     title = "醒醒！";
     title_font = s_font_alarm;
     strncpy(s_detail_text, "按中键：我醒了", sizeof(s_detail_text) - 1);
     background = PBL_IF_COLOR_ELSE(GColorRed, GColorBlack);
     text = GColorWhite;
+  } else if (s_pending == PENDING_START) {
+    title = "正在开始";
+  } else if (s_pending == PENDING_STOP) {
+    title = "正在停止";
+  } else if (!s_running && s_ready) {
+    title = "待命";
+    hint = "按中键开始";
+  } else if (!s_running) {
+    title = "手机未就绪";
+    bool requested = s_start_request_ms && now_ms() - s_start_request_ms < START_REQUEST_HINT_MS;
+    strncpy(s_detail_text, requested ? "请在手机上\n点通知开始" : "请打开手机上的\n防瞌睡",
+            sizeof(s_detail_text) - 1);
+    hint = "按中键开始";
   } else if (now_ms() - s_last_message_ms > STALE_AFTER_MS) {
     title = "等待手机";
   } else {
@@ -213,6 +241,8 @@ static void update_ui(void) {
       hint = "已确认";
     } else if (s_level == LEVEL_WARNING) {
       hint = "已提醒";
+    } else {
+      hint = "长按中键停止";
     }
     if (!s_stalled) background = state_color(s_state);
   }
@@ -228,6 +258,7 @@ static void update_ui(void) {
 
 static void inbox_received(DictionaryIterator *iter, void *context) {
   Tuple *t;
+  if ((t = dict_find(iter, MESSAGE_KEY_READY))) s_ready = tuple_int(t) != 0;
   if ((t = dict_find(iter, MESSAGE_KEY_RUNNING))) s_running = tuple_int(t) != 0;
   if ((t = dict_find(iter, MESSAGE_KEY_STATE))) s_state = tuple_int(t);
   if ((t = dict_find(iter, MESSAGE_KEY_LEVEL))) s_level = tuple_int(t);
@@ -237,26 +268,63 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   s_have_data = true;
   s_last_message_ms = now_ms();
   if (!s_running || s_level != LEVEL_ALARM) s_acknowledged = false;
+  // The phone answered: done, or (not in standby) it showed a notification instead.
+  if ((s_pending == PENDING_START && (s_running || !s_ready)) ||
+      (s_pending == PENDING_STOP && !s_running)) {
+    s_pending = PENDING_NONE;
+  }
 
   sync_alarm();
   if ((t = dict_find(iter, MESSAGE_KEY_EVENT))) on_event(tuple_int(t));
   update_ui();
 }
 
+static void acknowledge(void) {
+  s_acknowledged = true;
+  s_ack_sent_ms = now_ms();
+  stop_alarm();
+  send_flag(MESSAGE_KEY_ACK);
+}
+
+static void request(int pending, uint32_t key) {
+  s_pending = pending;
+  s_pending_ms = now_ms();
+  send_flag(key);
+}
+
+static void request_start(void) {
+  s_start_request_ms = now_ms();
+  request(PENDING_START, MESSAGE_KEY_START);
+}
+
 static void select_clicked(ClickRecognizerRef recognizer, void *context) {
   if (alarm_active()) {
-    s_acknowledged = true;
-    s_ack_sent_ms = now_ms();
-    stop_alarm();
-    send_flag(MESSAGE_KEY_ACK);
+    acknowledge();
+  } else if (s_connected && s_have_data && !s_running) {
+    request_start();
   } else {
     send_flag(MESSAGE_KEY_HELLO);
   }
   update_ui();
 }
 
+// Stopping takes a long press, so it does not happen by accident. During an alarm a long
+// press only acknowledges it.
+static void select_long_pressed(ClickRecognizerRef recognizer, void *context) {
+  if (alarm_active()) {
+    acknowledge();
+  } else if (s_connected && s_running) {
+    vibes_short_pulse();
+    request(PENDING_STOP, MESSAGE_KEY_STOP);
+  } else if (s_connected && s_have_data) {
+    request_start();
+  }
+  update_ui();
+}
+
 static void click_config(void *context) {
   window_single_click_subscribe(BUTTON_ID_SELECT, select_clicked);
+  window_long_click_subscribe(BUTTON_ID_SELECT, LONG_PRESS_MS, select_long_pressed, NULL);
 }
 
 static void on_connection(bool connected) {
@@ -272,6 +340,7 @@ static void on_connection(bool connected) {
 static void tick(void *context) {
   s_tick_timer = app_timer_register(TICK_MS, tick, NULL);
   if (!s_have_data && s_connected) send_flag(MESSAGE_KEY_HELLO);
+  if (s_pending && now_ms() - s_pending_ms > PENDING_TIMEOUT_MS) s_pending = PENDING_NONE;
   if (s_acknowledged && s_level == LEVEL_ALARM && now_ms() - s_ack_sent_ms > ACK_RETRY_MS) {
     s_ack_sent_ms = now_ms();
     send_flag(MESSAGE_KEY_ACK);

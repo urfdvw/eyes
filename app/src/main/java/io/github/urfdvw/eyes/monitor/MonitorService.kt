@@ -39,7 +39,13 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * Owns the camera while monitoring, so detection keeps running when the app is in the
- * background or the screen is locked. Must be started while the app is in the foreground.
+ * background or the screen is locked.
+ *
+ * Opening the app puts the service in standby: in the foreground, camera closed. Android only
+ * lets a background app open the camera from a foreground service that was started while the
+ * app was visible, so standby is what lets the watch start monitoring later. Commands from the
+ * watch arrive through [MonitorBus.command], never as new service starts, and the service never
+ * calls startForeground again while in the background.
  */
 class MonitorService : LifecycleService() {
 
@@ -55,7 +61,8 @@ class MonitorService : LifecycleService() {
     private var orientationListener: OrientationEventListener? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var pebble: PebbleBridge? = null
-    private val jobs = mutableListOf<Job>()
+    private var inForeground = false
+    private val monitorJobs = mutableListOf<Job>()
 
     @Volatile
     private var lastFrameAt = 0L
@@ -72,34 +79,58 @@ class MonitorService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
+            ACTION_STANDBY -> enterForeground()
             ACTION_STOP -> stopMonitoring()
+            ACTION_EXIT -> exit()
             ACTION_ACK_ALARM -> acknowledgeAlarm()
             ACTION_RECALIBRATE -> analyzer?.let { current -> analysisExecutor.execute { current.recalibrate() } }
-            else -> startMonitoring()
+            else -> if (enterForeground()) startMonitoring()
         }
-        // An action sent while not monitoring must not leave a background service behind.
-        if (analyzer == null) stopSelf()
+        // An action sent while not in the foreground must not leave a background service behind.
+        if (!inForeground) stopSelf()
         return START_NOT_STICKY
     }
 
-    private fun startMonitoring() {
+    /** Standby: in the foreground with the camera closed, waiting for the watch. */
+    private fun enterForeground(): Boolean {
+        if (inForeground) return true
         try {
             ServiceCompat.startForeground(
                 this,
                 Notifier.ID_MONITOR,
-                notifier.monitoringNotification(),
+                notifier.serviceNotification(monitoring = false),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
             )
         } catch (e: Exception) {
             // Missing camera permission, or started from the background.
             Log.e(TAG, "Could not start in the foreground", e)
-            MonitorBus.update { it.copy(running = false, problem = "无法启动监测：${e.message}") }
-            stopSelf()
-            return
+            MonitorBus.update { it.copy(problem = "无法进入待命：${e.message}") }
+            return false
         }
-        if (analyzer != null) return
+        inForeground = true
+        // Subscribe before announcing ready, so no command is dropped.
+        lifecycleScope.launch { MonitorBus.commands.collect { handle(it) } }
+        MonitorBus.update { it.copy(ready = true, problem = null) }
+        pebble = PebbleBridge(this).also { it.start(lifecycleScope) }
+        return true
+    }
 
-        MonitorBus.update { it.copy(running = true, problem = null, snapshot = null) }
+    private fun handle(command: MonitorCommand) {
+        when (command) {
+            MonitorCommand.START -> startMonitoring()
+            MonitorCommand.STOP -> stopMonitoring()
+            MonitorCommand.ACK_ALARM -> acknowledgeAlarm()
+        }
+    }
+
+    private fun startMonitoring() {
+        if (!inForeground || analyzer != null) return
+
+        MonitorBus.update { it.copy(running = true, problem = null, snapshot = null, stalled = false) }
+        notifier.cancelStartRequest()
+        // notify(), not startForeground(): a second startForeground() from the background
+        // makes Android check again whether the service may use the camera.
+        notifier.updateServiceNotification(monitoring = true)
         acquireWakeLock()
         lastFrameAt = SystemClock.elapsedRealtime()
 
@@ -109,7 +140,7 @@ class MonitorService : LifecycleService() {
         }
         analyzer = newAnalyzer
 
-        jobs += lifecycleScope.launch {
+        monitorJobs += lifecycleScope.launch {
             val provider = try {
                 awaitCameraProvider()
             } catch (e: Exception) {
@@ -120,15 +151,15 @@ class MonitorService : LifecycleService() {
             cameraProvider = provider
             settingsRepository.settings.collect { applySettings(provider, newAnalyzer, it) }
         }
-        jobs += lifecycleScope.launch {
+        monitorJobs += lifecycleScope.launch {
             MonitorBus.state
                 .map { it.snapshot?.level ?: AlertLevel.NORMAL }
                 .distinctUntilChanged()
                 .collect { onLevelChanged(it) }
         }
-        jobs += lifecycleScope.launch { watchForStalledCamera() }
-        pebble = PebbleBridge(this).also { jobs += it.start(lifecycleScope) }
+        monitorJobs += lifecycleScope.launch { watchForStalledCamera() }
         startOrientationListener()
+        pebble?.sendNow()
     }
 
     private fun applySettings(provider: ProcessCameraProvider, analyzer: FaceAnalyzer, settings: AppSettings) {
@@ -259,9 +290,11 @@ class MonitorService : LifecycleService() {
         }
     }
 
+    /** Back to standby: camera closed, service still in the foreground. */
     private fun stopMonitoring() {
-        jobs.forEach { it.cancel() }
-        jobs.clear()
+        if (analyzer == null) return
+        monitorJobs.forEach { it.cancel() }
+        monitorJobs.clear()
         orientationListener?.disable()
         orientationListener = null
         cameraProvider?.unbindAll()
@@ -275,15 +308,31 @@ class MonitorService : LifecycleService() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         lastLevel = AlertLevel.NORMAL
-        MonitorBus.reset()
-        pebble?.sendStopped()
-        pebble = null
+        MonitorBus.update { MonitorUiState(ready = inForeground, frontCamera = it.frontCamera) }
+        MonitorBus.publishPreview(null)
+        if (inForeground) notifier.updateServiceNotification(monitoring = false)
+        pebble?.sendNow()
+    }
+
+    /** Leaves standby: nothing can be started from the watch until the app is opened again. */
+    private fun exit() {
+        shutDown()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
+    private fun shutDown() {
+        stopMonitoring()
+        if (!inForeground) return
+        inForeground = false
+        notifier.cancelStartRequest()
+        MonitorBus.reset()
+        pebble?.sendStopped()
+        pebble = null
+    }
+
     override fun onDestroy() {
-        if (analyzer != null) stopMonitoring()
+        shutDown()
         analysisExecutor.shutdown()
         super.onDestroy()
     }
@@ -307,15 +356,27 @@ class MonitorService : LifecycleService() {
         private const val TAG = "MonitorService"
         private const val STALL_AFTER_MS = 5_000L
 
+        const val ACTION_STANDBY = "io.github.urfdvw.eyes.STANDBY"
         const val ACTION_START = "io.github.urfdvw.eyes.START"
         const val ACTION_STOP = "io.github.urfdvw.eyes.STOP"
+        const val ACTION_EXIT = "io.github.urfdvw.eyes.EXIT"
         const val ACTION_ACK_ALARM = "io.github.urfdvw.eyes.ACK_ALARM"
         const val ACTION_RECALIBRATE = "io.github.urfdvw.eyes.RECALIBRATE"
 
+        /** Starts monitoring. Only from a visible activity or a notification tap. */
         fun start(context: Context) {
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, MonitorService::class.java).setAction(ACTION_START),
+            )
+        }
+
+        /** Enters standby. Only from a visible activity. */
+        fun standby(context: Context) {
+            if (MonitorBus.state.value.ready) return
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, MonitorService::class.java).setAction(ACTION_STANDBY),
             )
         }
 

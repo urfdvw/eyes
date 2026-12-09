@@ -51,9 +51,33 @@ class MainActivity : ComponentActivity() {
     /** Bumped on resume and after permission requests, so the permission list is read again. */
     private val permissionTick = mutableIntStateOf(0)
 
+    /** The watch asked to start while the app was not in standby, and the user tapped the notification. */
+    private var startRequested = false
+
+    /** Monitoring was requested before the camera was allowed. */
+    private var startAfterPermission = false
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        permissionTick.intValue++
+        if (result[Manifest.permission.CAMERA] == true) {
+            if (startAfterPermission) MonitorService.start(this) else MonitorService.standby(this)
+        }
+        startAfterPermission = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settingsRepository = SettingsRepository(this)
+        if (savedInstanceState == null) {
+            startRequested = intent?.action == ACTION_START_MONITORING
+            if (!granted(Manifest.permission.CAMERA)) {
+                startAfterPermission = startRequested
+                startRequested = false
+                permissionLauncher.launch(startPermissions())
+            }
+        }
 
         setContent {
             MaterialTheme {
@@ -70,12 +94,6 @@ class MainActivity : ComponentActivity() {
                 val watches by watchesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
                 var pebbleMessage by remember { mutableStateOf<String?>(null) }
 
-                val startLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestMultiplePermissions()
-                ) { result ->
-                    permissionTick.intValue++
-                    if (result[Manifest.permission.CAMERA] == true) MonitorService.start(this)
-                }
                 val notificationLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
@@ -96,14 +114,8 @@ class MainActivity : ComponentActivity() {
                         message = pebbleMessage,
                     ),
                     actions = MainActions(
-                        start = {
-                            if (permissions.camera) {
-                                MonitorService.start(this)
-                            } else {
-                                startLauncher.launch(startPermissions())
-                            }
-                        },
-                        stop = { MonitorService.send(this, MonitorService.ACTION_STOP) },
+                        grantCamera = { permissionLauncher.launch(startPermissions()) },
+                        exit = { MonitorService.send(this, MonitorService.ACTION_EXIT) },
                         recalibrate = { MonitorService.send(this, MonitorService.ACTION_RECALIBRATE) },
                         acknowledge = { MonitorService.send(this, MonitorService.ACTION_ACK_ALARM) },
                         changeSettings = { transform -> scope.launch { settingsRepository.update(transform) } },
@@ -154,9 +166,27 @@ class MainActivity : ComponentActivity() {
         MonitorBus.previewEnabled = true
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_START_MONITORING) startRequested = true
+    }
+
     override fun onResume() {
         super.onResume()
         permissionTick.intValue++
+        // Visible now, so the camera service may start. Standby lets the watch start monitoring.
+        when {
+            !granted(Manifest.permission.CAMERA) -> {
+                if (startRequested) {
+                    startAfterPermission = true
+                    permissionLauncher.launch(startPermissions())
+                }
+            }
+            startRequested -> MonitorService.start(this)
+            else -> MonitorService.standby(this)
+        }
+        startRequested = false
     }
 
     override fun onStop() {
@@ -196,6 +226,10 @@ class MainActivity : ComponentActivity() {
 
     private fun granted(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        const val ACTION_START_MONITORING = "io.github.urfdvw.eyes.START_MONITORING"
+    }
 
     private fun openNotificationSettings() {
         startActivity(

@@ -20,9 +20,13 @@ object PebbleProtocol {
     const val KEY_STALLED = 6u
     const val KEY_EVENT = 7u
 
+    const val KEY_READY = 10u
+
     // Watch to phone.
     const val KEY_ACK = 8u
     const val KEY_HELLO = 9u
+    const val KEY_START = 11u
+    const val KEY_STOP = 12u
 
     const val EVENT_WARNING = 1
     const val EVENT_STALLED = 3
@@ -31,6 +35,7 @@ object PebbleProtocol {
     fun status(state: MonitorUiState, event: Int? = null): PebbleDictionary {
         val snapshot = state.snapshot
         val message = mutableMapOf<UInt, PebbleDictionaryItem>(
+            KEY_READY to PebbleDictionaryItem.UInt8(if (state.ready) 1 else 0),
             KEY_RUNNING to PebbleDictionaryItem.UInt8(if (state.running) 1 else 0),
             KEY_STATE to PebbleDictionaryItem.UInt8(stateCode(snapshot?.state ?: FrameState.CALIBRATING)),
             KEY_LEVEL to PebbleDictionaryItem.UInt8(levelCode(snapshot?.level ?: AlertLevel.NORMAL)),

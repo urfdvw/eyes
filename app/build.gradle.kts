@@ -14,12 +14,23 @@ android {
         applicationId = "io.github.urfdvw.eyes"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         // ML Kit's native libraries are large; x86 is only used by emulators.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    // A fixed debug key, so each CI build installs over the previous one. Not a secret:
+    // it signs debug builds only, with the standard debug passwords.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 
