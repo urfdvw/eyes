@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.urfdvw.eyes"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         // ML Kit's native libraries are large; x86 is only used by emulators.
         ndk {

@@ -58,29 +58,23 @@ import io.github.urfdvw.eyes.settings.AppSettings
 import java.util.Locale
 import kotlin.math.roundToInt
 
-data class PermissionState(
-    val camera: Boolean = false,
-    val notifications: Boolean = false,
-    val doNotDisturbAccess: Boolean = false,
-    val fullScreenIntent: Boolean = false,
-)
-
 data class PebbleUiState(
     val phoneAppInstalled: Boolean = false,
     val watches: List<String> = emptyList(),
     /** Result of the last test, shown under the buttons. */
     val message: String? = null,
+    /** Recent messages from the watch, newest first. */
+    val log: List<String> = emptyList(),
 )
 
 class MainActions(
+    val start: () -> Unit,
+    val stop: () -> Unit,
     val grantCamera: () -> Unit,
     val exit: () -> Unit,
     val recalibrate: () -> Unit,
     val acknowledge: () -> Unit,
     val changeSettings: ((AppSettings) -> AppSettings) -> Unit,
-    val requestNotifications: () -> Unit,
-    val openDoNotDisturbAccess: () -> Unit,
-    val openFullScreenIntentAccess: () -> Unit,
     val openOnWatch: () -> Unit,
     val testWatch: () -> Unit,
 )
@@ -90,7 +84,7 @@ fun MainScreen(
     state: MonitorUiState,
     preview: PreviewFrame?,
     settings: AppSettings,
-    permissions: PermissionState,
+    cameraAllowed: Boolean,
     pebble: PebbleUiState,
     actions: MainActions,
 ) {
@@ -102,7 +96,7 @@ fun MainScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Eyes 防瞌睡", style = MaterialTheme.typography.headlineMedium)
+            Text("Eyes", style = MaterialTheme.typography.headlineMedium)
 
             val snapshot = state.snapshot.takeIf { state.running }
             if (snapshot?.level == AlertLevel.ALARM) AlarmBanner(actions.acknowledge)
@@ -118,12 +112,16 @@ fun MainScreen(
                 )
             }
 
-            StatusCard(state, snapshot, permissions.camera)
+            StatusCard(state, snapshot, cameraAllowed)
 
-            if (state.running) {
-                OutlinedButton(onClick = actions.recalibrate) { Text("重新校准") }
-            } else if (state.ready) {
-                OutlinedButton(onClick = actions.exit) { Text("退出待命") }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.running) {
+                    Button(onClick = actions.stop) { Text("停止监测") }
+                    OutlinedButton(onClick = actions.recalibrate) { Text("重新校准") }
+                } else if (cameraAllowed) {
+                    Button(onClick = actions.start) { Text("开始监测") }
+                    if (state.ready) OutlinedButton(onClick = actions.exit) { Text("退出待命") }
+                }
             }
 
             if (state.ready && preview != null) {
@@ -157,7 +155,7 @@ fun MainScreen(
             PebbleSection(pebble, actions)
 
             HorizontalDivider()
-            PermissionSection(permissions, actions)
+            PermissionSection(cameraAllowed, actions)
         }
     }
 }
@@ -185,7 +183,7 @@ private fun StatusCard(state: MonitorUiState, snapshot: MonitorSnapshot?, camera
             if (!state.running) {
                 if (state.ready) {
                     Text("待命中", style = MaterialTheme.typography.titleLarge)
-                    Text("摄像头已打开。在 Pebble 手表上按中键开始监测，长按中键停止。")
+                    Text("摄像头已打开。点“开始监测”或在手表上按中键开始；手表上长按中键停止。")
                 } else {
                     Text("未就绪", style = MaterialTheme.typography.titleLarge)
                     if (!cameraAllowed) Text("需要摄像头权限，见下方“权限”。")
@@ -308,8 +306,8 @@ private fun PebbleSection(pebble: PebbleUiState, actions: MainActions) {
         }
         Text(status)
         Text(
-            "在手表上按中键开始监测，长按中键停止。手表显示状态；提醒、报警和检测中断时手表振动，" +
-                "报警时按中键即为“我醒了”。手机需要处于待命：打开过本应用、“待命中”通知还在即可。" +
+            "提醒、报警和检测中断只通过手表振动，手机不响。手表上按中键开始监测，长按中键停止，" +
+                "报警时按中键即为“我醒了”。手表应用不在前台时，有提醒或报警会自动打开它。" +
                 "手表应用 eyes.pbw 需要先在 Pebble 手机应用里安装。",
             style = MaterialTheme.typography.bodySmall,
         )
@@ -318,17 +316,20 @@ private fun PebbleSection(pebble: PebbleUiState, actions: MainActions) {
             OutlinedButton(onClick = actions.testWatch, enabled = pebble.phoneAppInstalled) { Text("测试振动") }
         }
         pebble.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        Text("收到的手表消息", style = MaterialTheme.typography.labelLarge)
+        if (pebble.log.isEmpty()) {
+            Text("还没有", style = MaterialTheme.typography.bodySmall)
+        } else {
+            pebble.log.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
     }
 }
 
 @Composable
-private fun PermissionSection(permissions: PermissionState, actions: MainActions) {
+private fun PermissionSection(cameraAllowed: Boolean, actions: MainActions) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("权限", style = MaterialTheme.typography.titleMedium)
-        PermissionRow("摄像头（必需）", permissions.camera, "授予", actions.grantCamera)
-        PermissionRow("通知（5 秒提醒和锁屏报警页需要）", permissions.notifications, "授予", actions.requestNotifications)
-        PermissionRow("勿扰权限（让报警越过勿扰模式）", permissions.doNotDisturbAccess, "去设置", actions.openDoNotDisturbAccess)
-        PermissionRow("全屏通知（锁屏时弹出报警页）", permissions.fullScreenIntent, "去设置", actions.openFullScreenIntentAccess)
+        PermissionRow("摄像头（必需）", cameraAllowed, "授予", actions.grantCamera)
     }
 }
 

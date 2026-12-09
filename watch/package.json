@@ -1,7 +1,7 @@
 {
   "name": "eyes-watch",
   "author": "urfdvw",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "keywords": [
     "pebble-app"
   ],
@@ -60,13 +60,13 @@
           "type": "font",
           "name": "FONT_CJK_24",
           "file": "fonts/eyes-cjk.ttf",
-          "characterRegex": "[上中了人低停准判到合命在头始就已开待我手打按提断无未机校检止正法测清点的眼睡瞌知确秒等绪计认请通醒键长闭防！：]"
+          "characterRegex": "[Eys上中了人但低停准判到发合命回在失头始就已应开待忙我手打执拒按接提收断无有未机校检止正没法测清的眼确秒等绪行计认请败达连送醒键长闭！，：]"
         },
         {
           "type": "font",
           "name": "FONT_CJK_18",
           "file": "fonts/eyes-cjk.ttf",
-          "characterRegex": "[0-9. 上中了人低停准判到合命在头始就已开待我手打按提断无未机校检止正法测清点的眼睡瞌知确秒等绪计认请通醒键长闭防！：]"
+          "characterRegex": "[0-9. Eys上中了人但低停准判到发合命回在失头始就已应开待忙我手打执拒按接提收断无有未机校检止正没法测清的眼确秒等绪行计认请败达连送醒键长闭！，：]"
         }
       ]
     }

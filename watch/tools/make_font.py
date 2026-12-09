@@ -15,7 +15,8 @@ from fontTools.ttLib import TTCollection
 source = sys.argv[1]
 with open("src/c/main.c", encoding="utf-8") as f:
     code = f.read()
-characters = {c for c in code if ord(c) > 127} | set("0123456789. ")
+# Digits and the app name are the only ASCII text the app draws in this font.
+characters = {c for c in code if ord(c) > 127} | set("0123456789. Eyes")
 
 font = TTCollection(source).fonts[0]
 options = subset.Options()

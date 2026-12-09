@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Keeps the watchapp up to date while the service is in the foreground: about once a second
@@ -21,11 +22,13 @@ class PebbleBridge(context: Context) {
 
     private val link = PebbleLink.get(context)
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val openNext = AtomicBoolean(false)
 
     fun start(scope: CoroutineScope): Job = scope.launch {
         while (isActive) {
             val state = MonitorBus.state.value
-            link.send(PebbleProtocol.status(state), openIfClosed = isAlerting(state))
+            val open = openNext.getAndSet(false) || isAlerting(state)
+            link.send(PebbleProtocol.status(state), openIfClosed = open)
             if (MonitorBus.state.value.running) {
                 withTimeoutOrNull(STATUS_INTERVAL_MS) { wake.receive() }
             } else {
@@ -34,8 +37,12 @@ class PebbleBridge(context: Context) {
         }
     }
 
-    /** Sends the current status now instead of waiting for the next second. */
-    fun sendNow() {
+    /**
+     * Sends the current status now instead of waiting for the next second. With
+     * [openWatchApp], the watchapp is opened if another app is showing on the watch.
+     */
+    fun sendNow(openWatchApp: Boolean = false) {
+        if (openWatchApp) openNext.set(true)
         wake.trySend(Unit)
     }
 

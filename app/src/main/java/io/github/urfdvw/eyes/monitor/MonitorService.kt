@@ -20,9 +20,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
-import io.github.urfdvw.eyes.alert.AlarmPlayer
 import io.github.urfdvw.eyes.alert.Notifier
 import io.github.urfdvw.eyes.core.AlertLevel
+import io.github.urfdvw.eyes.pebble.ClassicPebbleReceiver
 import io.github.urfdvw.eyes.pebble.PebbleBridge
 import io.github.urfdvw.eyes.pebble.PebbleProtocol
 import io.github.urfdvw.eyes.settings.AppSettings
@@ -43,14 +43,15 @@ import kotlin.coroutines.resumeWithException
  * Owns the camera, so it stays open when the app is in the background or the screen is locked.
  *
  * Opening the app starts the service and opens the camera ("standby"). Detection is then
- * started and stopped from the watch, through [MonitorBus.command], while the camera stays
- * open. Android only lets an app open the camera while it is visible, which is why the camera
- * is opened by the phone app and not by the watch.
+ * started and stopped from the watch, through [MonitorBus.command], or from the phone, while
+ * the camera stays open. Android only lets an app open the camera while it is visible, which is
+ * why the camera is opened by the phone app and not by the watch.
+ *
+ * Alerts go only to the watch: the phone makes no sound and posts no alert notifications.
  */
 class MonitorService : LifecycleService() {
 
     private lateinit var notifier: Notifier
-    private lateinit var alarm: AlarmPlayer
     private lateinit var settingsRepository: SettingsRepository
 
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -62,6 +63,7 @@ class MonitorService : LifecycleService() {
     private var orientationListener: OrientationEventListener? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var pebble: PebbleBridge? = null
+    private var classicReceiver: ClassicPebbleReceiver? = null
     private var inForeground = false
     private var detecting = false
     private val detectionJobs = mutableListOf<Job>()
@@ -69,12 +71,10 @@ class MonitorService : LifecycleService() {
     @Volatile
     private var lastFrameAt = 0L
     private var lastLevel = AlertLevel.NORMAL
-    private var warnSeconds = AppSettings().warnSeconds
 
     override fun onCreate() {
         super.onCreate()
         notifier = Notifier(this).also { it.createChannels() }
-        alarm = AlarmPlayer(this)
         settingsRepository = SettingsRepository(this)
     }
 
@@ -115,6 +115,7 @@ class MonitorService : LifecycleService() {
         MonitorBus.update { it.copy(ready = true, problem = null) }
         openCamera()
         pebble = PebbleBridge(this).also { it.start(lifecycleScope) }
+        classicReceiver = ClassicPebbleReceiver.register(this)
         return true
     }
 
@@ -168,7 +169,6 @@ class MonitorService : LifecycleService() {
     }
 
     private fun applySettings(provider: ProcessCameraProvider, analyzer: FaceAnalyzer, settings: AppSettings) {
-        warnSeconds = settings.warnSeconds
         val config = settings.toDetectionConfig()
         analysisExecutor.execute { analyzer.setConfig(config) }
         if (boundFront != settings.useFrontCamera) {
@@ -231,7 +231,6 @@ class MonitorService : LifecycleService() {
 
         MonitorBus.update { it.copy(running = true, snapshot = null, stalled = false) }
         analysisExecutor.execute { current.startDetection() }
-        notifier.cancelStartRequest()
         notifier.updateServiceNotification(monitoring = true)
 
         detectionJobs += lifecycleScope.launch {
@@ -241,7 +240,8 @@ class MonitorService : LifecycleService() {
                 .collect { onLevelChanged(it) }
         }
         detectionJobs += lifecycleScope.launch { watchForStalledCamera() }
-        pebble?.sendNow()
+        // Started from the phone, the watchapp may not be showing yet.
+        pebble?.sendNow(openWatchApp = true)
     }
 
     /** Back to standby: detection off, camera still open. */
@@ -251,8 +251,6 @@ class MonitorService : LifecycleService() {
         detectionJobs.forEach { it.cancel() }
         detectionJobs.clear()
         analyzer?.let { current -> analysisExecutor.execute { current.stopDetection() } }
-        alarm.stop()
-        notifier.cancelAll()
         lastLevel = AlertLevel.NORMAL
         MonitorBus.update {
             it.copy(
@@ -269,27 +267,16 @@ class MonitorService : LifecycleService() {
     private fun onLevelChanged(level: AlertLevel) {
         val previous = lastLevel
         lastLevel = level
+        // The status loop keeps the watch vibrating through an alarm; the warning is a one-off.
         when (level) {
-            AlertLevel.ALARM -> {
-                notifier.cancelWarning()
-                notifier.showAlarm()
-                alarm.start()
-                pebble?.sendNow()
-            }
-            AlertLevel.WARNING -> {
-                if (previous == AlertLevel.ALARM) stopAlarm()
-                notifier.showWarning(warnSeconds)
+            AlertLevel.ALARM -> pebble?.sendNow(openWatchApp = true)
+            AlertLevel.WARNING ->
                 if (previous == AlertLevel.NORMAL) pebble?.sendEvent(lifecycleScope, PebbleProtocol.EVENT_WARNING)
-            }
-            AlertLevel.NORMAL -> {
-                if (previous == AlertLevel.ALARM) stopAlarm()
-                notifier.cancelWarning()
-            }
+            AlertLevel.NORMAL -> Unit
         }
     }
 
     private fun acknowledgeAlarm() {
-        stopAlarm()
         if (!detecting) return
         val current = analyzer ?: return
         analysisExecutor.execute {
@@ -301,11 +288,6 @@ class MonitorService : LifecycleService() {
         }
     }
 
-    private fun stopAlarm() {
-        alarm.stop()
-        notifier.cancelAlarm()
-    }
-
     /** Without frames nothing can raise an alarm, so the user is told when they stop coming. */
     private suspend fun watchForStalledCamera() {
         var stalled = false
@@ -315,11 +297,9 @@ class MonitorService : LifecycleService() {
             if (nowStalled == stalled) continue
             stalled = nowStalled
             if (stalled) {
-                notifier.showStalled()
                 MonitorBus.update { it.copy(problem = "超过 5 秒没有收到画面，现在不会报警", stalled = true) }
                 pebble?.sendEvent(lifecycleScope, PebbleProtocol.EVENT_STALLED)
             } else {
-                notifier.cancelStalled()
                 MonitorBus.update { it.copy(problem = null, stalled = false) }
             }
         }
@@ -361,7 +341,8 @@ class MonitorService : LifecycleService() {
         if (!inForeground) return
         inForeground = false
         closeCamera()
-        notifier.cancelStartRequest()
+        classicReceiver?.let { unregisterReceiver(it) }
+        classicReceiver = null
         MonitorBus.reset()
         pebble?.sendStopped()
         pebble = null

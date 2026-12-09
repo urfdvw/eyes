@@ -43,8 +43,10 @@ enum {
 #define LONG_PRESS_MS 800
 // "Starting" or "stopping" is shown until the phone confirms, or for at most this long.
 #define PENDING_TIMEOUT_MS 5000
-// After a start request the phone could not serve, it shows a notification for a while.
-#define START_REQUEST_HINT_MS 60000
+// How long a delivery result ("delivered", "failed: ...") stays on screen.
+#define NOTE_MS 5000
+// An undelivered start or stop is sent again this often while it is pending.
+#define RETRY_MS 1000
 
 static Window *s_window;
 static TextLayer *s_title_layer;
@@ -70,7 +72,12 @@ static int64_t s_last_message_ms;
 static int64_t s_ack_sent_ms;
 static int s_pending;
 static int64_t s_pending_ms;
-static int64_t s_start_request_ms;
+static uint32_t s_pending_key;
+static bool s_pending_delivered;
+static int64_t s_pending_sent_ms;
+static bool s_outbox_busy;
+static const char *s_note;
+static int64_t s_note_ms;
 static char s_detail_text[64];
 
 static const uint32_t ALARM_PATTERN[] = {900, 300, 900, 300};
@@ -104,11 +111,33 @@ static int clamp_ds(int32_t value) {
   return (int)value;
 }
 
-static void send_flag(uint32_t key) {
+static void set_note(const char *note) {
+  s_note = note;
+  s_note_ms = now_ms();
+}
+
+static const char *note_text(void) {
+  return (s_note && now_ms() - s_note_ms < NOTE_MS) ? s_note : "";
+}
+
+static const char *failure_text(AppMessageResult result) {
+  switch (result) {
+    case APP_MSG_SEND_TIMEOUT: return "发送失败：\n手机没回应";
+    case APP_MSG_SEND_REJECTED: return "发送失败：\n手机拒收";
+    case APP_MSG_NOT_CONNECTED: return "发送失败：\n未连接";
+    case APP_MSG_BUSY: return "发送失败：忙";
+    default: return "发送失败";
+  }
+}
+
+static AppMessageResult send_flag(uint32_t key) {
   DictionaryIterator *out;
-  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  AppMessageResult result = app_message_outbox_begin(&out);
+  if (result != APP_MSG_OK) return result;
   dict_write_uint8(out, key, 1);
-  app_message_outbox_send();
+  result = app_message_outbox_send();
+  if (result == APP_MSG_OK) s_outbox_busy = true;
+  return result;
 }
 
 // ---- Vibration ----
@@ -220,16 +249,17 @@ static void update_ui(void) {
     text = GColorWhite;
   } else if (s_pending == PENDING_START) {
     title = "正在开始";
+    strncpy(s_detail_text, note_text(), sizeof(s_detail_text) - 1);
   } else if (s_pending == PENDING_STOP) {
     title = "正在停止";
+    strncpy(s_detail_text, note_text(), sizeof(s_detail_text) - 1);
   } else if (!s_running && s_ready) {
     title = "待命";
+    strncpy(s_detail_text, note_text(), sizeof(s_detail_text) - 1);
     hint = "按中键开始";
   } else if (!s_running) {
     title = "手机未就绪";
-    bool requested = s_start_request_ms && now_ms() - s_start_request_ms < START_REQUEST_HINT_MS;
-    strncpy(s_detail_text, requested ? "请在手机上\n点通知开始" : "请打开手机上的\n防瞌睡",
-            sizeof(s_detail_text) - 1);
+    strncpy(s_detail_text, "请打开手机上的\nEyes", sizeof(s_detail_text) - 1);
     hint = "按中键开始";
   } else if (now_ms() - s_last_message_ms > STALE_AFTER_MS) {
     title = "等待手机";
@@ -286,15 +316,42 @@ static void acknowledge(void) {
   send_flag(MESSAGE_KEY_ACK);
 }
 
+static void send_pending(void) {
+  s_pending_sent_ms = now_ms();
+  AppMessageResult result = send_flag(s_pending_key);
+  if (result != APP_MSG_OK) set_note(failure_text(result));
+}
+
+// Start and stop are sent until the phone's Pebble app confirms delivery, then shown as
+// pending until the phone's status says it is done.
 static void request(int pending, uint32_t key) {
   s_pending = pending;
   s_pending_ms = now_ms();
-  send_flag(key);
+  s_pending_key = key;
+  s_pending_delivered = false;
+  s_note = NULL;
+  if (!s_outbox_busy) send_pending();
 }
 
 static void request_start(void) {
-  s_start_request_ms = now_ms();
   request(PENDING_START, MESSAGE_KEY_START);
+}
+
+static void outbox_sent(DictionaryIterator *iter, void *context) {
+  s_outbox_busy = false;
+  if (s_pending && dict_find(iter, s_pending_key)) {
+    s_pending_delivered = true;
+    set_note("已送达手机");
+    update_ui();
+  }
+}
+
+static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
+  s_outbox_busy = false;
+  if (s_pending && dict_find(iter, s_pending_key)) {
+    set_note(failure_text(reason));
+    update_ui();
+  }
 }
 
 static void select_clicked(ClickRecognizerRef recognizer, void *context) {
@@ -340,7 +397,17 @@ static void on_connection(bool connected) {
 static void tick(void *context) {
   s_tick_timer = app_timer_register(TICK_MS, tick, NULL);
   if (!s_have_data && s_connected) send_flag(MESSAGE_KEY_HELLO);
-  if (s_pending && now_ms() - s_pending_ms > PENDING_TIMEOUT_MS) s_pending = PENDING_NONE;
+  if (s_pending && now_ms() - s_pending_ms > PENDING_TIMEOUT_MS) {
+    s_pending = PENDING_NONE;
+    if (s_pending_delivered) {
+      set_note("手机收到了，\n但没有执行");
+    } else if (!s_note) {
+      set_note("发送失败：\n手机没回应");
+    }
+  } else if (s_pending && !s_pending_delivered && !s_outbox_busy &&
+             now_ms() - s_pending_sent_ms >= RETRY_MS) {
+    send_pending();
+  }
   if (s_acknowledged && s_level == LEVEL_ALARM && now_ms() - s_ack_sent_ms > ACK_RETRY_MS) {
     s_ack_sent_ms = now_ms();
     send_flag(MESSAGE_KEY_ACK);
@@ -399,6 +466,8 @@ static void init(void) {
   });
 
   app_message_register_inbox_received(inbox_received);
+  app_message_register_outbox_sent(outbox_sent);
+  app_message_register_outbox_failed(outbox_failed);
   app_message_open(256, 64);
   send_flag(MESSAGE_KEY_HELLO);
   s_tick_timer = app_timer_register(TICK_MS, tick, NULL);
