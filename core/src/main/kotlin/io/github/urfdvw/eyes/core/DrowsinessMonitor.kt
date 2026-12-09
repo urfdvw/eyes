@@ -11,8 +11,9 @@ import kotlin.math.abs
  *
  * Eyes closed and head down share one timer because falling asleep usually goes from closed
  * eyes to a nodding head; separate timers would restart at that moment.
- * A drowsy episode ends only after [DetectionConfig.awakeResetMs] of continuous awake frames.
- * The alarm stays on until [acknowledgeAlarm] is called.
+ * A drowsy episode ends only after [DetectionConfig.awakeResetMs] of continuous awake frames
+ * (eyes open, head up). The alarm stays on until then, or until [acknowledgeAlarm] is called;
+ * a face that cannot be seen does not end it.
  *
  * Not thread safe: call everything from one thread.
  */
@@ -169,7 +170,10 @@ class DrowsinessMonitor(config: DetectionConfig = DetectionConfig()) {
             }
             FrameState.AWAKE -> {
                 awakeMs += dt
-                if (awakeMs >= config.awakeResetMs) resetEpisode()
+                if (awakeMs >= config.awakeResetMs) {
+                    alarmLatched = false
+                    resetEpisode()
+                }
             }
             // Absent, calibrating, or unknown for too long: the timers pause.
             else -> Unit

@@ -139,12 +139,45 @@ class DrowsinessMonitorTest {
     }
 
     @Test
-    fun alarmStaysUntilAcknowledged() {
+    fun alarmStaysWhileEyesStayClosed() {
         val feeder = calibrated()
         feeder.run(20_100, listOf(face(eyes = 0.1f)))
-        assertEquals(AlertLevel.ALARM, feeder.run(5_000, listOf(face(eyes = 0.9f))).level)
+        assertEquals(AlertLevel.ALARM, feeder.run(60_000, listOf(face(eyes = 0.1f))).level)
+    }
+
+    @Test
+    fun alarmEndsOnceEyesStayOpen() {
+        val feeder = calibrated()
+        feeder.run(20_100, listOf(face(eyes = 0.1f)))
+        // A glance does not end it.
+        assertEquals(AlertLevel.ALARM, feeder.run(500, listOf(face(eyes = 0.9f))).level)
+        assertEquals(AlertLevel.ALARM, feeder.run(500, listOf(face(eyes = 0.1f))).level)
+        val awake = feeder.run(1_000, listOf(face(eyes = 0.9f)))
+        assertEquals(AlertLevel.NORMAL, awake.level)
+        assertEquals(0L, awake.drowsyMs)
+    }
+
+    @Test
+    fun headDownAlarmEndsOnceHeadIsUpWithEyesOpen() {
+        val feeder = calibrated()
+        feeder.run(20_100, listOf(face(pitch = -40f)))
+        assertEquals(AlertLevel.ALARM, feeder.run(2_000, listOf(face(pitch = -40f))).level)
+        assertEquals(AlertLevel.NORMAL, feeder.run(1_000, listOf(face())).level)
+    }
+
+    @Test
+    fun alarmStaysWhileFaceIsGone() {
+        val feeder = calibrated()
+        feeder.run(20_100, listOf(face(eyes = 0.1f)))
+        assertEquals(AlertLevel.ALARM, feeder.run(5_000, emptyList()).level)
+    }
+
+    @Test
+    fun alarmCanBeAcknowledged() {
+        val feeder = calibrated()
+        feeder.run(20_100, listOf(face(eyes = 0.1f)))
         feeder.monitor.acknowledgeAlarm()
-        assertEquals(AlertLevel.NORMAL, feeder.run(100, listOf(face(eyes = 0.9f))).level)
+        assertEquals(AlertLevel.NORMAL, feeder.run(100, listOf(face(eyes = 0.1f))).level)
     }
 
     @Test

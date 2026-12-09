@@ -244,7 +244,7 @@ static void update_ui(void) {
   } else if (alarm_active()) {
     title = "醒醒！";
     title_font = s_font_alarm;
-    strncpy(s_detail_text, "按中键：我醒了", sizeof(s_detail_text) - 1);
+    strncpy(s_detail_text, "睁眼即停止\n或按中键", sizeof(s_detail_text) - 1);
     background = PBL_IF_COLOR_ELSE(GColorRed, GColorBlack);
     text = GColorWhite;
   } else if (s_pending == PENDING_START) {
